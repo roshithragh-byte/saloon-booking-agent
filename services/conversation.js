@@ -13,6 +13,7 @@ const Message = require('./message');
 const SalonAIAgent = require('./ai-agent');
 const bookingStore = require('./booking-store');
 const calendarService = require('./calendar');
+const { getIstDateParts, getIstDateIso } = require('./timezone');
 
 // Deduplication cache
 const processedMessageIds = new Set();
@@ -106,17 +107,16 @@ function updateHistory(session, userText, modelReply) {
 }
 
 // Helpers
-function extractDateFromText(text) {
+function extractDateFromText(text, nowMs = Date.now()) {
   if (!text) return null;
   const lower = text.toLowerCase().trim();
-  const today = new Date();
-  
+  const istToday = getIstDateParts(0, nowMs);
+
   if (lower.includes("today")) {
-    return today.toISOString().split("T")[0];
+    return istToday.iso;
   }
   if (lower.includes("tomorrow")) {
-    const tomorrow = new Date(today.getTime() + 86400000);
-    return tomorrow.toISOString().split("T")[0];
+    return getIstDateIso(1, nowMs);
   }
 
   // 1. ISO format: YYYY-MM-DD
@@ -146,7 +146,7 @@ function extractDateFromText(text) {
   if (matchTextDate) {
     const day = matchTextDate[1].padStart(2, "0");
     const monthStr = matchTextDate[2].toLowerCase();
-    const year = matchTextDate[3] || today.getFullYear().toString();
+    const year = matchTextDate[3] || String(istToday.year);
     if (monthMap[monthStr]) {
       return `${year}-${monthMap[monthStr]}-${day}`;
     }
@@ -489,17 +489,12 @@ module.exports = class Conversation {
   static async #promptDateSelection(senderPhoneNumberId, customerPhone, session, messageId) {
     session.state = "AWAITING_DATE";
 
-    // 7 consecutive days starting from today
+    // 7 consecutive days starting from today strictly in Asia/Kolkata (IST)
     const rows = [];
-    const daysOfWeek = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const nowMs = Date.now();
 
     for (let i = 0; i < 7; i++) {
-      const d = new Date(Date.now() + i * 86400000);
-      const iso = d.toISOString().split("T")[0];
-      const dayName = daysOfWeek[d.getDay()];
-      const monthName = months[d.getMonth()];
-      const dateNum = d.getDate();
+      const { iso, dayName, monthName, day: dateNum } = getIstDateParts(i, nowMs);
 
       let title = "";
       if (i === 0) title = `Today (${dayName}, ${dateNum} ${monthName})`;

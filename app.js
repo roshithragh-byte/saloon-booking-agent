@@ -19,6 +19,7 @@ const Message = require('./services/message');
 const calendarService = require('./services/calendar');
 const bookingStore = require('./services/booking-store');
 const db = require('./services/db');
+const { getIstTodayIso } = require('./services/timezone');
 const app = express();
 
 // Initialize database schema on startup
@@ -142,7 +143,7 @@ app.get('/crm', requireCrmAuth, async (req, res) => {
   const services = bookingStore.getAllServices();
   const combos = bookingStore.getCombosList();
   const staff = bookingStore.getStaffList();
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIstTodayIso();
 
   const rows = appointments.length > 0 
     ? appointments.map(app => `

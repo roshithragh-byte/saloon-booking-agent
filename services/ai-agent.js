@@ -6,6 +6,7 @@
 const { GoogleGenAI, Type } = require('@google/genai');
 const config = require('./config');
 const bookingStore = require('./booking-store');
+const { getIstTodayIso } = require('./timezone');
 
 let aiClient = null;
 function getGeminiClient() {
@@ -16,7 +17,7 @@ function getGeminiClient() {
 }
 
 function buildSystemPrompt(customerProfile, upcomingBookings) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = getIstTodayIso();
   const upcomingList = upcomingBookings.length > 0
     ? JSON.stringify(upcomingBookings.map(b => ({
         bookingId: b.id,

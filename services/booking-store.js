@@ -8,6 +8,7 @@ const salonConfig = require('../data/salon-config.json');
 const calendarService = require('./calendar');
 const db = require('./db');
 const { syncAndTrack } = require('./sync-service');
+const { getIstTodayIso } = require('./timezone');
 
 // In-memory fallback stores
 const memoryCustomers = new Map();
@@ -237,7 +238,7 @@ module.exports = {
 
   async getCustomerUpcomingAppointments(phone) {
     if (!phone) return [];
-    const today = new Date().toISOString().split('T')[0];
+    const today = getIstTodayIso();
 
     if (db.getPool()) {
       try {
@@ -306,7 +307,7 @@ module.exports = {
 
   async createBooking(booking) {
     // Generate collision-resistant sequential booking ID: NU-YYYYMMDD-XXXX
-    const dateCompact = (booking.date || new Date().toISOString().split('T')[0]).replace(/-/g, '');
+    const dateCompact = (booking.date || getIstTodayIso()).replace(/-/g, '');
     const randomHex = Math.random().toString(36).substring(2, 6).toUpperCase();
     const id = `NU-${dateCompact}-${randomHex}`;
 

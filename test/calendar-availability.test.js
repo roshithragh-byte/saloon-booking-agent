@@ -422,3 +422,22 @@ test('stop command aborts mid-flow booking at any stage and clears draft', async
   const cust = await bookingStore.getOrCreateCustomer(phone3);
   assert.notEqual(cust.name.toLowerCase(), 'stop');
 });
+
+test('IST timezone helpers return Asia/Kolkata calendar dates across UTC midnight boundary', () => {
+  const { getIstDateParts, getIstTodayIso, getIstDateIso } = require('../services/timezone');
+
+  // 2026-12-01T18:45:00Z == 2026-12-02T00:15:00+05:30 (IST is already Dec 2, UTC is still Dec 1)
+  const utcMs = Date.parse('2026-12-01T18:45:00.000Z');
+  assert.equal(getIstTodayIso(utcMs), '2026-12-02');
+  assert.equal(getIstDateIso(1, utcMs), '2026-12-03');
+
+  const todayParts = getIstDateParts(0, utcMs);
+  assert.equal(todayParts.dayName, 'Wed');
+  assert.equal(todayParts.day, 2);
+  assert.equal(todayParts.monthName, 'Dec');
+
+  const tomorrowParts = getIstDateParts(1, utcMs);
+  assert.equal(tomorrowParts.iso, '2026-12-03');
+  assert.equal(tomorrowParts.dayName, 'Thu');
+  assert.equal(tomorrowParts.day, 3);
+});
