@@ -188,7 +188,8 @@ module.exports = class Conversation {
         return;
       }
       processedMessageIds.add(message.id);
-      setTimeout(() => processedMessageIds.delete(message.id), 10 * 60 * 1000);
+      const dedupTimer = setTimeout(() => processedMessageIds.delete(message.id), 10 * 60 * 1000);
+      if (dedupTimer.unref) dedupTimer.unref();
     }
 
     const customerPhone = message.senderPhoneNumber;
@@ -228,13 +229,16 @@ module.exports = class Conversation {
         // Exact Date Quick Button
         if (interactiveId.startsWith("date_")) {
           session.bookingDraft.date = interactiveId.replace("date_", "");
-          session.state = "AWAITING_TIME_SLOT";
+          session.bookingDraft.time = null;
           return await this.#sendTimeSlotMenu(senderPhoneNumberId, customerPhone, session, message.id);
         }
 
         // Exact Time Slot chosen (slot_...)
         if (interactiveId.startsWith("slot_")) {
           session.bookingDraft.time = interactiveId.replace("slot_", "").replace(/_/g, " ");
+          if (session.bookingDraft.serviceId && session.bookingDraft.date) {
+            return await this.#presentConfirmationCard(senderPhoneNumberId, customerPhone, session, message.id);
+          }
           session.state = "AWAITING_SERVICE";
           return await this.#promptGenderSelection(senderPhoneNumberId, customerPhone, message.id);
         }
@@ -339,10 +343,13 @@ module.exports = class Conversation {
           session.bookingDraft.date = parsedDate;
           if (parsedTime) {
             session.bookingDraft.time = parsedTime;
+            if (session.bookingDraft.serviceId) {
+              return await this.#presentConfirmationCard(senderPhoneNumberId, customerPhone, session, message.id);
+            }
             session.state = "AWAITING_SERVICE";
             return await this.#promptGenderSelection(senderPhoneNumberId, customerPhone, message.id);
           } else {
-            session.state = "AWAITING_TIME_SLOT";
+            session.bookingDraft.time = null;
             return await this.#sendTimeSlotMenu(senderPhoneNumberId, customerPhone, session, message.id);
           }
         }
@@ -352,8 +359,18 @@ module.exports = class Conversation {
         const parsedTime = extractTimeFromText(userPrompt);
         if (parsedTime) {
           session.bookingDraft.time = parsedTime;
+          if (session.bookingDraft.serviceId && session.bookingDraft.date) {
+            return await this.#presentConfirmationCard(senderPhoneNumberId, customerPhone, session, message.id);
+          }
           session.state = "AWAITING_SERVICE";
           return await this.#promptGenderSelection(senderPhoneNumberId, customerPhone, message.id);
+        }
+
+        const parsedDate = extractDateFromText(userPrompt);
+        if (parsedDate) {
+          session.bookingDraft.date = parsedDate;
+          session.bookingDraft.time = null;
+          return await this.#sendTimeSlotMenu(senderPhoneNumberId, customerPhone, session, message.id);
         }
       }
 
@@ -473,9 +490,28 @@ module.exports = class Conversation {
 
   static async #sendTimeSlotMenu(senderPhoneNumberId, customerPhone, session, messageId) {
     const date = session.bookingDraft.date;
-    const availableSlots = await bookingStore.getAvailableSlotsForService(null, date);
+    const availability = await bookingStore.getSlotAvailabilityForService(
+      session.bookingDraft.serviceId || null,
+      date
+    );
 
+    if (!availability.available) {
+      console.error(
+        `[Calendar Unavailable] Failed to fetch slots for ${date}: ${availability.errorCode || 'CALENDAR_ERROR'} (${availability.error || 'unknown'})`
+      );
+      session.state = "AWAITING_DATE";
+      await GraphApi.sendTextMessage(
+        messageId,
+        senderPhoneNumberId,
+        customerPhone,
+        `Sorry, our live booking calendar is temporarily unavailable right now so I couldn't check openings for ${date}. Please try again in a few minutes or contact Natural's Unisex Salon directly.`
+      );
+      return;
+    }
+
+    const availableSlots = availability.slots;
     if (!availableSlots || availableSlots.length === 0) {
+      session.state = "AWAITING_DATE";
       await GraphApi.sendTextMessage(
         messageId,
         senderPhoneNumberId,
@@ -484,6 +520,8 @@ module.exports = class Conversation {
       );
       return;
     }
+
+    session.state = "AWAITING_TIME_SLOT";
 
     const rows = availableSlots.slice(0, 10).map(slot => ({
       id: `slot_${slot.replace(/ /g, "_")}`,
@@ -545,6 +583,13 @@ module.exports = class Conversation {
     session.bookingDraft.price = item.priceFormatted;
     session.bookingDraft.staffName = item.eligibleStaff ? item.eligibleStaff[0] : "Senior Stylist";
 
+    if (!session.bookingDraft.date) {
+      return await this.#promptDateSelection(senderPhoneNumberId, customerPhone, session, messageId);
+    }
+    if (!session.bookingDraft.time) {
+      return await this.#sendTimeSlotMenu(senderPhoneNumberId, customerPhone, session, messageId);
+    }
+
     // Now present Step 4: Final Confirmation Card
     return await this.#presentConfirmationCard(senderPhoneNumberId, customerPhone, session, messageId);
   }
@@ -594,13 +639,29 @@ module.exports = class Conversation {
     session.state = "BOOKING_IN_PROGRESS";
 
     // P0 Finding 1: Re-validate slot availability for exact duration before confirmation
-    const isStillAvailable = await calendarService.isWindowAvailable(
-      draft.date,
-      draft.time,
-      draft.durationMin || 45
-    );
+    const windowCheck = typeof calendarService.checkWindowAvailability === 'function'
+      ? await calendarService.checkWindowAvailability(draft.date, draft.time, draft.durationMin || 45)
+      : {
+          available: await calendarService.isWindowAvailable(draft.date, draft.time, draft.durationMin || 45),
+          error: null,
+          errorCode: null
+        };
 
-    if (!isStillAvailable) {
+    if (!windowCheck.available) {
+      if (windowCheck.error) {
+        session.state = "AWAITING_CONFIRMATION";
+        console.error(
+          `[Calendar Unavailable] Booking confirmation blocked for ${draft.date} ${draft.time}: ${windowCheck.errorCode || 'CALENDAR_ERROR'} (${windowCheck.error})`
+        );
+        await GraphApi.sendTextMessage(
+          messageId,
+          senderPhoneNumberId,
+          customerPhone,
+          `⚠️ Sorry, our live booking calendar is temporarily unavailable right now so I couldn't confirm your ${draft.time} slot on ${draft.date}. Please tap Confirm Booking again shortly or contact Natural's Unisex Salon directly.`
+        );
+        return;
+      }
+
       session.state = "AWAITING_TIME_SLOT";
       await GraphApi.sendTextMessage(
         messageId,

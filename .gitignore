@@ -21,3 +21,4 @@ node_modules/
 
 oauth-credentials.json
 token.json
+service-account.json

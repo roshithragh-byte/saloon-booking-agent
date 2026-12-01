@@ -281,17 +281,27 @@ module.exports = {
     return memoryAppointments;
   },
 
-  async getAvailableSlotsForService(serviceIdOrName, date) {
+  async getSlotAvailabilityForService(serviceIdOrName, date) {
     const item = this.findItemById(serviceIdOrName) || this.findItemByName(serviceIdOrName);
     const durationMin = item ? item.durationMin : 45;
     const res = await calendarService.getAvailableSlots(date, durationMin);
     if (res && Array.isArray(res.slots)) {
-      return res.slots;
+      return {
+        available: res.available !== false,
+        slots: res.slots,
+        error: res.error || null,
+        errorCode: res.errorCode || null
+      };
     }
     if (Array.isArray(res)) {
-      return res;
+      return { available: true, slots: res, error: null, errorCode: null };
     }
-    return [];
+    return { available: false, slots: [], error: "UNKNOWN_CALENDAR_RESPONSE", errorCode: "CALENDAR_ERROR" };
+  },
+
+  async getAvailableSlotsForService(serviceIdOrName, date) {
+    const res = await this.getSlotAvailabilityForService(serviceIdOrName, date);
+    return res.slots;
   },
 
   async createBooking(booking) {

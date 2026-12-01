@@ -86,10 +86,12 @@ app.post('/webhook', (req, res) => {
 
 // Default route for health check & live status
 app.get('/', (req, res) => {
+  const calendarStatus = calendarService.getAuthStatus();
   res.json({
     service: "Natural’s Unisex Salon - Aura WhatsApp Agent",
-    status: "healthy",
-    calendarAuthorized: calendarService.isAuthorized(),
+    status: calendarStatus.healthy ? "healthy" : "degraded",
+    calendarAuthorized: calendarStatus.authorized,
+    calendarStatus,
     endpoints: [
       'POST /webhook - WhatsApp webhook endpoint',
       'GET /crm - Receptionist CRM Dashboard',
@@ -193,7 +195,14 @@ app.get('/crm', requireCrmAuth, async (req, res) => {
             <h1>Natural's Unisex Salon, Kottakkal</h1>
             <p style="margin: 5px 0 0 0; color: #5f6368;">Receptionist & Walk-in Desk</p>
           </div>
-          <div class="badge">Google Calendar: ${calendarService.isAuthorized() ? '🟢 Active & Synced' : '🔴 Not Connected'}</div>
+          <div class="badge">Google Calendar: ${
+            (() => {
+              const st = calendarService.getAuthStatus();
+              if (!st.authorized) return '🔴 Not Connected';
+              if (st.lastError) return `⚠️ Auth Error (${escapeHtml(st.lastError)}) — Reconnect`;
+              return st.mode === 'service_account' ? '🟢 Service Account Active' : '🟢 Active & Synced';
+            })()
+          }</div>
         </div>
 
         <div class="card">
