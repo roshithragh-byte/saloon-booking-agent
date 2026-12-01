@@ -305,3 +305,120 @@ test('service account credentials initialize cleanly from GOOGLE_SERVICE_ACCOUNT
     calendarService.initClient();
   }
 });
+
+test('stop command aborts mid-flow booking at any stage and clears draft', async (t) => {
+  const sent = stubGraphApi(t);
+  const origAuth = calendarService.isAuthorized;
+  const origGetCal = calendarService.getCalendar;
+
+  calendarService.isAuthorized = () => true;
+  calendarService.getCalendar = () => ({
+    freebusy: {
+      query: async () => ({ data: { calendars: { primary: { busy: [] } } } })
+    }
+  });
+
+  t.after(() => {
+    calendarService.isAuthorized = origAuth;
+    calendarService.getCalendar = origGetCal;
+  });
+
+  // 1. Mid-booking text "stop" during Step 2 / Step 3 / Step 4 clears draft and blocks stale confirm
+  const phone = '919900112205';
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_1',
+    from: phone,
+    _contactName: 'Roshith',
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id: 'date_2026-12-06', title: 'Sun, 6 Dec' } }
+  });
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_2',
+    from: phone,
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id: 'slot_10:00_AM', title: '10:00 AM' } }
+  });
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_3',
+    from: phone,
+    type: 'text',
+    text: { body: 'Stop!' }
+  });
+
+  let last = sent[sent.length - 1];
+  assert.equal(last.type, 'text');
+  assert.match(last.text, /stopped and cleared your current booking/i);
+
+  // Sending stop again when already IDLE gives idle message
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_4',
+    from: phone,
+    type: 'text',
+    text: { body: 'cancel' }
+  });
+  last = sent[sent.length - 1];
+  assert.match(last.text, /No booking is currently in progress/i);
+
+  // Tapping an old Confirm button after stopping must NOT book anything
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_5',
+    from: phone,
+    type: 'interactive',
+    interactive: { type: 'button_reply', button_reply: { id: 'btn_confirm_booking', title: 'Confirm Booking ✅' } }
+  });
+  last = sent[sent.length - 1];
+  assert.match(last.text, /incomplete/i);
+
+  // 2. Step 4 Confirmation card includes Cancel button and clicking it aborts cleanly
+  const phone2 = '919900112206';
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_b1',
+    from: phone2,
+    _contactName: 'Roshith',
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id: 'date_2026-12-06', title: 'Sun, 6 Dec' } }
+  });
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_b2',
+    from: phone2,
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id: 'slot_11:30_AM', title: '11:30 AM' } }
+  });
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_b3',
+    from: phone2,
+    type: 'interactive',
+    interactive: { type: 'list_reply', list_reply: { id: 'srv_mens_classic', title: "Men's Classic Cut" } }
+  });
+
+  last = sent[sent.length - 1];
+  assert.equal(last.type, 'buttons');
+  assert.ok(last.buttons.some(b => b.id === 'btn_cancel_booking'), 'Confirmation card should include Cancel button');
+
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_b4',
+    from: phone2,
+    type: 'interactive',
+    interactive: { type: 'button_reply', button_reply: { id: 'btn_cancel_booking', title: 'Cancel ❌' } }
+  });
+  last = sent[sent.length - 1];
+  assert.equal(last.type, 'text');
+  assert.match(last.text, /stopped and cleared your current booking/i);
+
+  // 3. Typing "stop" while asked for Full Name does NOT save "stop" as customer name
+  const phone3 = '919900112207';
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_n1',
+    from: phone3,
+    type: 'text',
+    text: { body: 'Hi' }
+  });
+  await Conversation.handleMessage(SENDER_PHONE_ID, {
+    id: 'wamid_stop_n2',
+    from: phone3,
+    type: 'text',
+    text: { body: 'stop' }
+  });
+  const cust = await bookingStore.getOrCreateCustomer(phone3);
+  assert.notEqual(cust.name.toLowerCase(), 'stop');
+});

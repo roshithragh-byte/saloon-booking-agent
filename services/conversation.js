@@ -170,6 +170,34 @@ function extractTimeFromText(text) {
   return null;
 }
 
+const STOP_COMMANDS = new Set([
+  "stop",
+  "/stop",
+  "cancel",
+  "/cancel",
+  "cancel booking",
+  "stop booking",
+  "exit",
+  "quit",
+  "abort",
+  "nevermind",
+  "never mind",
+  "ignore",
+  "no thanks",
+  "forget it",
+  "/reset"
+]);
+
+function isStopCommand(text) {
+  if (!text) return false;
+  const normalized = text
+    .toLowerCase()
+    .trim()
+    .replace(/[!?.]+$/g, "")
+    .replace(/\s+/g, " ");
+  return STOP_COMMANDS.has(normalized);
+}
+
 module.exports = class Conversation {
   constructor(phoneNumberId) {
     this.phoneNumberId = phoneNumberId;
@@ -213,6 +241,9 @@ module.exports = class Conversation {
           session.state = "AWAITING_SERVICE";
           return await this.#promptGenderSelection(senderPhoneNumberId, customerPhone, message.id);
         }
+        if (interactiveId === "btn_cancel_booking") {
+          return await this.#cancelBookingFlow(senderPhoneNumberId, customerPhone, session, message.id);
+        }
 
         // Gender Filter buttons ("gender_men" or "gender_women")
         if (interactiveId.startsWith("gender_")) {
@@ -242,6 +273,13 @@ module.exports = class Conversation {
           session.state = "AWAITING_SERVICE";
           return await this.#promptGenderSelection(senderPhoneNumberId, customerPhone, message.id);
         }
+      }
+
+      // -------------------------------------------------------------------
+      // 1b. STOP / ABORT MID-FLOW BOOKING COMMAND
+      // -------------------------------------------------------------------
+      if (isStopCommand(userPrompt)) {
+        return await this.#cancelBookingFlow(senderPhoneNumberId, customerPhone, session, message.id);
       }
 
       // -------------------------------------------------------------------
@@ -306,7 +344,7 @@ module.exports = class Conversation {
       // -------------------------------------------------------------------
       // 3. STEP 1: IDENTITY & CONTACT CONFIRMATION
       // -------------------------------------------------------------------
-      if (session.state === "AWAITING_NAME" || !session.customerName) {
+      if (session.state === "AWAITING_NAME" || (!session.customerName && session.state !== "IDLE")) {
         // Clean user input as their name
         const cleanName = userPrompt.replace(/[^\w\s]/gi, '').trim();
         if (cleanName.length >= 2) {
@@ -610,16 +648,47 @@ module.exports = class Conversation {
 
     const buttons = [
       { id: "btn_confirm_booking", title: "Confirm Booking ✅" },
-      { id: "btn_edit_booking", title: "Change Details ✏️" }
+      { id: "btn_edit_booking", title: "Change Details ✏️" },
+      { id: "btn_cancel_booking", title: "Cancel ❌" }
     ];
 
     await GraphApi.sendInteractiveButtons(
       messageId,
       senderPhoneNumberId,
       customerPhone,
-      `Please review your appointment summary:\n\n${summaryCard}`,
+      `Please review your appointment summary:\n\n${summaryCard}\n\n_(Reply *stop* anytime to cancel)_`,
       buttons,
       "Step 4: Review & Confirm"
+    );
+  }
+
+  static async #cancelBookingFlow(senderPhoneNumberId, customerPhone, session, messageId) {
+    const draft = session.bookingDraft || {};
+    const hadActiveFlow =
+      (session.state && session.state !== "IDLE" && session.state !== "BOOKED") ||
+      Boolean(draft.serviceId || draft.serviceName || draft.date || draft.time);
+
+    session.bookingDraft = {
+      serviceId: null,
+      serviceName: null,
+      durationMin: null,
+      price: null,
+      date: null,
+      time: null,
+      staffName: null
+    };
+    session.gender = null;
+    session.state = "IDLE";
+
+    const reply = hadActiveFlow
+      ? "No problem! I've stopped and cleared your current booking. 🛑\n\nNothing has been scheduled. Whenever you're ready to book later, just send *Hi* or ask me anything!"
+      : "No booking is currently in progress. 🛑\n\nWhenever you'd like to schedule an appointment, just send *Hi*!";
+
+    await GraphApi.sendTextMessage(
+      messageId,
+      senderPhoneNumberId,
+      customerPhone,
+      reply
     );
   }
 
