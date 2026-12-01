@@ -99,6 +99,13 @@ async function syncDetailed(record) {
       notes: `Booked via WhatsApp Aura Agent (${record.id || 'N/A'}) - ${record.serviceName} [Staff: ${record.staffName || 'Any'}]${mapped ? '' : ' [UNMAPPED SERVICE]'}`
     };
 
+    if (record.calendarEventId) {
+      payload.googleCalendarEventId = record.calendarEventId;
+    }
+    if (record.calendarEventLink) {
+      payload.googleCalendarEventLink = record.calendarEventLink;
+    }
+
     if (process.env.SALON_INTEGRATION_KEY) {
       payload.source = 'WHATSAPP';
       payload.durationMinutes = record.durationMin;

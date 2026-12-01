@@ -402,7 +402,8 @@ module.exports = {
     try {
       if (calendarService.isAuthorized()) {
         const calEvent = await calendarService.createCalendarEvent(record);
-        record.calendarEventLink = calEvent.htmlLink;
+        record.calendarEventId = calEvent.id || null;
+        record.calendarEventLink = calEvent.htmlLink || null;
       }
     } catch (err) {
       console.error("Failed to sync booking to Google Calendar:", err.message);
