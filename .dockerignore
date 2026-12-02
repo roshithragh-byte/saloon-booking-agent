@@ -6,5 +6,6 @@ npm-debug.log
 .env*
 oauth-credentials.json
 token.json
+service-account.json
 legacy_tests
 test
